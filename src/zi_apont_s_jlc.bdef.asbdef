@@ -1,0 +1,24 @@
+managed with unmanaged save implementation in class zbp_i_apont_s_jlc unique;
+strict ( 2 );
+
+// Variante C: o framework faz CRUD, buffer e etag na fase de interação.
+// Na fase de gravação, em vez de escrever numa persistent table, entrega
+// as mudanças para save_modified, que chama o legado.
+define behavior for ZI_APONT_S_JLC alias Apontamento
+early numbering
+lock master unmanaged
+authorization master ( global )
+etag master LastChangedAt
+{
+  create;
+  update;
+  delete;
+
+  // Sem persistent table, o lock genérico do managed não tem tabela para
+  // travar: "lock master unmanaged" faz o framework chamar o método lock,
+  // que usa o mesmo objeto de lock EZAPLEG_JLC da variante B.
+  field ( readonly ) ApontId, LastChangedAt;
+  field ( mandatory ) DataApont, Projeto, Horas;
+
+  validation validarHoras on save { create; field Horas; }
+}
