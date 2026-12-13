@@ -1,0 +1,34 @@
+@Metadata.layer: #CUSTOMER
+@UI.headerInfo.typeName: 'Apontamento (managed)'
+@UI.headerInfo.typeNamePlural: 'Apontamentos (managed)'
+@UI.headerInfo.title.type: #STANDARD
+@UI.headerInfo.title.value: 'Projeto'
+@UI.headerInfo.description.type: #STANDARD
+@UI.headerInfo.description.value: 'Descricao'
+annotate entity ZC_APONT_JLC with
+{
+  @UI.facet: [{ id: 'Geral', purpose: #STANDARD, type: #IDENTIFICATION_REFERENCE, label: 'Apontamento', position: 10 }]
+  @UI.hidden: true
+  ApontUuid;
+
+  @UI.lineItem: [{ position: 20, importance: #HIGH, label: 'Data' }]
+  @UI.identification: [{ position: 20, label: 'Data' }]
+  @UI.selectionField: [{ position: 10 }]
+  DataApont;
+
+  @UI.lineItem: [{ position: 30, importance: #HIGH, label: 'Projeto' }]
+  @UI.identification: [{ position: 30, label: 'Projeto' }]
+  @UI.selectionField: [{ position: 20 }]
+  Projeto;
+
+  @UI.lineItem: [{ position: 40, importance: #MEDIUM, label: 'Descrição' }]
+  @UI.identification: [{ position: 40, label: 'Descrição' }]
+  Descricao;
+
+  @UI.lineItem: [{ position: 50, importance: #HIGH, label: 'Horas' }]
+  @UI.identification: [{ position: 50, label: 'Horas' }]
+  Horas;
+
+  @UI.hidden: true
+  LocalLastChangedAt;
+}
