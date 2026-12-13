@@ -1,0 +1,36 @@
+managed implementation in class zbp_i_apont_jlc unique;
+strict ( 2 );
+
+// Variante A: o framework faz tudo (CRUD, buffer, lock, etag, gravação).
+// O behavior pool só tem regra de negócio (validações).
+define behavior for ZI_APONT_JLC alias Apontamento
+persistent table ztapont_jlc
+lock master
+authorization master ( global )
+etag master LocalLastChangedAt
+{
+  create;
+  update;
+  delete;
+
+  field ( numbering : managed, readonly ) ApontUuid;
+  field ( readonly ) CreatedBy, CreatedAt, LocalLastChangedBy, LocalLastChangedAt, LastChangedAt;
+  field ( mandatory ) DataApont, Projeto, Horas;
+
+  validation validarHoras on save { create; field Horas; }
+  validation validarData on save { create; field DataApont; }
+
+  mapping for ztapont_jlc
+  {
+    ApontUuid          = apont_uuid;
+    DataApont          = data_apont;
+    Projeto            = projeto;
+    Descricao          = descricao;
+    Horas              = horas;
+    CreatedBy          = created_by;
+    CreatedAt          = created_at;
+    LocalLastChangedBy = local_last_changed_by;
+    LocalLastChangedAt = local_last_changed_at;
+    LastChangedAt      = last_changed_at;
+  }
+}
