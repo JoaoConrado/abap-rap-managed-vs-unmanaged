@@ -1,0 +1,19 @@
+unmanaged implementation in class zbp_i_apont_u_jlc unique;
+strict ( 2 );
+
+// Variante B: o framework só orquestra. CRUD, leitura, lock, buffer e
+// gravação são do código (handlers + classe legado ZCL_APONT_LEGADO_JLC).
+define behavior for ZI_APONT_U_JLC alias Apontamento
+lock master
+authorization master ( global )
+etag master LastChangedAt
+{
+  create;
+  update;
+  delete;
+
+  // ApontId é gerado pelo legado dentro do handler create (numeração early
+  // "na mão", devolvida em MAPPED). Por isso readonly e sem cláusula numbering.
+  field ( readonly ) ApontId, LastChangedAt;
+  field ( mandatory ) DataApont, Projeto, Horas;
+}
