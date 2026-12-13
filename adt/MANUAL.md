@@ -84,4 +84,4 @@ Itens que não consegui verificar sem sistema. Ordenados pelo risco de quebrar a
 - DML no dublê. Os testes da classe legado fazem `INSERT`/`UPDATE`/`DELETE` via `save( )`
   com `cl_osql_test_environment`; assumi que o dublê intercepta DML além de `SELECT`.
 - Idioma original `P` e `ABAP_LANGU_VERSION` `X` nos XMLs de BDEF: mesmas observações do
-  rap-01 (trocar para `E` / `5` se o pull reclamar).
+  abap-rap-managed-draft (trocar para `E` / `5` se o pull reclamar).
