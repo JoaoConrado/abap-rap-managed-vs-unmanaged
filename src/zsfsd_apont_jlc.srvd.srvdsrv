@@ -1,0 +1,6 @@
+@EndUserText.label: 'Servico - apontamento 3 variantes'
+define service ZSFSD_APONT_JLC {
+  expose ZC_APONT_JLC   as Apontamento;
+  expose ZC_APONT_U_JLC as ApontamentoUnmanaged;
+  expose ZC_APONT_S_JLC as ApontamentoUnmanagedSave;
+}
