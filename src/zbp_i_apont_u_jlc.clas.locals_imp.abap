@@ -24,10 +24,16 @@ CLASS lhc_apontamento DEFINITION INHERITING FROM cl_abap_behavior_handler.
     METHODS lock FOR LOCK
       IMPORTING keys FOR LOCK Apontamento.
 
-    "! Junta as mensagens do legado num texto só, para o REPORTED.
-    METHODS texto_mensagens
+    "! Mensagem T100 do legado convertida para o REPORTED.
+    METHODS mensagem
+      IMPORTING is_msg        TYPE zif_apont_legado_jlc=>ty_mensagem
+      RETURNING VALUE(ro_msg) TYPE REF TO if_abap_behv_message.
+
+    "! O legado disse que o registro não existe (ou já foi eliminado)?
+    "! Decide entre cause-not_found e cause-unspecific no FAILED.
+    METHODS nao_encontrado
       IMPORTING it_mensagens    TYPE zif_apont_legado_jlc=>tt_mensagens
-      RETURNING VALUE(rv_texto) TYPE string.
+      RETURNING VALUE(rv_achou) TYPE abap_bool.
 ENDCLASS.
 
 CLASS lhc_apontamento IMPLEMENTATION.
@@ -61,14 +67,22 @@ CLASS lhc_apontamento IMPLEMENTATION.
         " MAPPED liga o %cid do consumidor à chave definitiva.
         APPEND VALUE #( %cid    = ls_entity-%cid
                         ApontId = lv_id ) TO mapped-apontamento.
-      ELSE.
-        APPEND VALUE #( %cid        = ls_entity-%cid
-                        %fail-cause = if_abap_behv=>cause-unspecific ) TO failed-apontamento.
-        APPEND VALUE #( %cid = ls_entity-%cid
-                        %msg = new_message_with_text(
-                                 severity = if_abap_behv_message=>severity-error
-                                 text     = texto_mensagens( lt_msg ) ) ) TO reported-apontamento.
+        CONTINUE.
       ENDIF.
+
+      APPEND VALUE #( %cid        = ls_entity-%cid
+                      %fail-cause = if_abap_behv=>cause-unspecific ) TO failed-apontamento.
+      " Uma linha de REPORTED por mensagem do legado, marcando o campo.
+      LOOP AT lt_msg INTO DATA(ls_msg).
+        APPEND VALUE #( %cid               = ls_entity-%cid
+                        %msg               = mensagem( ls_msg )
+                        %element-DataApont = COND #( WHEN ls_msg-numero = zif_apont_legado_jlc=>gc_msg-data_vazia
+                                                     THEN if_abap_behv=>mk-on )
+                        %element-Projeto   = COND #( WHEN ls_msg-numero = zif_apont_legado_jlc=>gc_msg-projeto_vazio
+                                                     THEN if_abap_behv=>mk-on )
+                        %element-Horas     = COND #( WHEN ls_msg-numero = zif_apont_legado_jlc=>gc_msg-horas_invalidas
+                                                     THEN if_abap_behv=>mk-on ) ) TO reported-apontamento.
+      ENDLOOP.
     ENDLOOP.
   ENDMETHOD.
 
@@ -89,14 +103,24 @@ CLASS lhc_apontamento IMPLEMENTATION.
                                           horas      = xsdbool( ls_entity-%control-Horas     = if_abap_behv=>mk-on ) )
         IMPORTING et_mensagens = DATA(lt_msg) ).
 
-      IF lt_msg IS NOT INITIAL.
-        APPEND VALUE #( %tky        = ls_entity-%tky
-                        %fail-cause = if_abap_behv=>cause-unspecific ) TO failed-apontamento.
-        APPEND VALUE #( %tky = ls_entity-%tky
-                        %msg = new_message_with_text(
-                                 severity = if_abap_behv_message=>severity-error
-                                 text     = texto_mensagens( lt_msg ) ) ) TO reported-apontamento.
+      IF lt_msg IS INITIAL.
+        CONTINUE.
       ENDIF.
+
+      APPEND VALUE #( %tky        = ls_entity-%tky
+                      %fail-cause = COND #( WHEN nao_encontrado( lt_msg )
+                                            THEN if_abap_behv=>cause-not_found
+                                            ELSE if_abap_behv=>cause-unspecific ) ) TO failed-apontamento.
+      LOOP AT lt_msg INTO DATA(ls_msg).
+        APPEND VALUE #( %tky               = ls_entity-%tky
+                        %msg               = mensagem( ls_msg )
+                        %element-DataApont = COND #( WHEN ls_msg-numero = zif_apont_legado_jlc=>gc_msg-data_vazia
+                                                     THEN if_abap_behv=>mk-on )
+                        %element-Projeto   = COND #( WHEN ls_msg-numero = zif_apont_legado_jlc=>gc_msg-projeto_vazio
+                                                     THEN if_abap_behv=>mk-on )
+                        %element-Horas     = COND #( WHEN ls_msg-numero = zif_apont_legado_jlc=>gc_msg-horas_invalidas
+                                                     THEN if_abap_behv=>mk-on ) ) TO reported-apontamento.
+      ENDLOOP.
     ENDLOOP.
   ENDMETHOD.
 
@@ -107,14 +131,20 @@ CLASS lhc_apontamento IMPLEMENTATION.
       lo_legado->delete( EXPORTING iv_id        = ls_key-ApontId
                          IMPORTING et_mensagens = DATA(lt_msg) ).
 
-      IF lt_msg IS NOT INITIAL.
-        APPEND VALUE #( %tky        = ls_key-%tky
-                        %fail-cause = if_abap_behv=>cause-not_found ) TO failed-apontamento.
-        APPEND VALUE #( %tky = ls_key-%tky
-                        %msg = new_message_with_text(
-                                 severity = if_abap_behv_message=>severity-error
-                                 text     = texto_mensagens( lt_msg ) ) ) TO reported-apontamento.
+      IF lt_msg IS INITIAL.
+        CONTINUE.
       ENDIF.
+
+      " A causa segue o que o legado disse: inexistente/já eliminado é
+      " not_found; qualquer outra recusa fica unspecific.
+      APPEND VALUE #( %tky        = ls_key-%tky
+                      %fail-cause = COND #( WHEN nao_encontrado( lt_msg )
+                                            THEN if_abap_behv=>cause-not_found
+                                            ELSE if_abap_behv=>cause-unspecific ) ) TO failed-apontamento.
+      LOOP AT lt_msg INTO DATA(ls_msg).
+        APPEND VALUE #( %tky = ls_key-%tky
+                        %msg = mensagem( ls_msg ) ) TO reported-apontamento.
+      ENDLOOP.
     ENDLOOP.
   ENDMETHOD.
 
@@ -160,18 +190,25 @@ CLASS lhc_apontamento IMPLEMENTATION.
           APPEND VALUE #( %tky        = ls_key-%tky
                           %fail-cause = if_abap_behv=>cause-locked ) TO failed-apontamento.
           APPEND VALUE #( %tky = ls_key-%tky
-                          %msg = new_message_with_text(
-                                   severity = if_abap_behv_message=>severity-error
-                                   text     = 'Apontamento bloqueado por outro usuário' ) ) TO reported-apontamento.
+                          %msg = new_message( id       = zif_apont_legado_jlc=>gc_msgid
+                                              number   = zif_apont_legado_jlc=>gc_msg-bloqueado
+                                              severity = if_abap_behv_message=>severity-error ) ) TO reported-apontamento.
         CATCH cx_abap_lock_failure INTO lx_falha.
           RAISE SHORTDUMP lx_falha.
       ENDTRY.
     ENDLOOP.
   ENDMETHOD.
 
-  METHOD texto_mensagens.
-    rv_texto = concat_lines_of( table = VALUE string_table( FOR ls_msg IN it_mensagens ( ls_msg-texto ) )
-                                sep   = `; ` ).
+  METHOD mensagem.
+    ro_msg = new_message( id       = is_msg-id
+                          number   = is_msg-numero
+                          severity = if_abap_behv_message=>severity-error
+                          v1       = is_msg-v1 ).
+  ENDMETHOD.
+
+  METHOD nao_encontrado.
+    rv_achou = xsdbool( line_exists( it_mensagens[ numero = zif_apont_legado_jlc=>gc_msg-nao_existe ] )
+                     OR line_exists( it_mensagens[ numero = zif_apont_legado_jlc=>gc_msg-ja_eliminado ] ) ).
   ENDMETHOD.
 
 ENDCLASS.
@@ -204,17 +241,28 @@ CLASS lsc_zi_apont_u_jlc IMPLEMENTATION.
 
   METHOD save.
     " Único lugar onde o banco é tocado. Sem COMMIT WORK: quem comita é o RAP.
-    zcl_apont_legado_jlc=>get_instance( )->save( ).
+    " A fase de save não pode falhar (não há FAILED aqui): se o legado não
+    " conseguir gravar tudo, por exemplo porque alguém apagou o registro por
+    " fora, o único jeito seguro é derrubar a LUW. O dump desfaz o que já
+    " tinha sido escrito e nada é comitado pela metade.
+    TRY.
+        zcl_apont_legado_jlc=>get_instance( )->save( ).
+      CATCH zcx_apont_legado_jlc INTO DATA(lx_erro).
+        RAISE SHORTDUMP lx_erro.
+    ENDTRY.
   ENDMETHOD.
 
   METHOD cleanup.
-    " Depois do save (com sucesso): esvazia o buffer do legado.
+    " Chamado depois do save e também no ROLLBACK ENTITIES: é aqui que o
+    " buffer do legado é descartado.
     zcl_apont_legado_jlc=>get_instance( )->initialize( ).
   ENDMETHOD.
 
   METHOD cleanup_finalize.
-    " Falha em finalize/check_before_save: descarta o que estava pendente.
-    zcl_apont_legado_jlc=>get_instance( )->initialize( ).
+    " Chamado quando finalize ou check_before_save recusam o save. A transação
+    " RAP continua viva (o consumidor pode corrigir e salvar de novo), então o
+    " buffer do legado tem de continuar lá. Só se desfaz o que o finalize
+    " alterou, e o finalize desta variante não altera nada.
   ENDMETHOD.
 
 ENDCLASS.
