@@ -1,5 +1,7 @@
 # Managed x unmanaged
 
+[![abaplint](https://github.com/JoaoConrado/abap-rap-managed-vs-unmanaged/actions/workflows/abaplint.yml/badge.svg)](https://github.com/JoaoConrado/abap-rap-managed-vs-unmanaged/actions/workflows/abaplint.yml)
+
 O mesmo BO, um apontamento de horas, feito de três jeitos no RAP para comparar quem faz o quê.
 Segundo projeto da trilha.
 
