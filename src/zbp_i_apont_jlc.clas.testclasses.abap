@@ -21,7 +21,15 @@ CLASS ltc_apontamento DEFINITION FINAL FOR TESTING
       IMPORTING iv_data          TYPE d
                 iv_horas         TYPE ztapont_jlc-horas
       EXPORTING es_mapped        TYPE RESPONSE FOR MAPPED EARLY zi_apont_jlc
-                es_failed        TYPE RESPONSE FOR FAILED LATE zi_apont_jlc.
+                es_failed        TYPE RESPONSE FOR FAILED LATE zi_apont_jlc
+                es_reported      TYPE RESPONSE FOR REPORTED LATE zi_apont_jlc.
+
+    "! Confere que a recusa veio da regra certa: mensagem da classe ZAPONT_JLC
+    "! com o número esperado e o campo marcado em %element.
+    METHODS conferir_erro
+      IMPORTING is_reported TYPE RESPONSE FOR REPORTED LATE zi_apont_jlc
+                iv_numero   TYPE symsgno
+                iv_campo    TYPE string.
 ENDCLASS.
 
 CLASS ltc_apontamento IMPLEMENTATION.
@@ -52,7 +60,24 @@ CLASS ltc_apontamento IMPLEMENTATION.
       MAPPED es_mapped.
 
     COMMIT ENTITIES RESPONSE OF zi_apont_jlc
-      FAILED es_failed.
+      FAILED   es_failed
+      REPORTED es_reported.
+  ENDMETHOD.
+
+  METHOD conferir_erro.
+    cl_abap_unit_assert=>assert_equals( act = lines( is_reported-apontamento )
+                                        exp = 1 ).
+    DATA(ls_linha) = is_reported-apontamento[ 1 ].
+
+    cl_abap_unit_assert=>assert_bound( act = ls_linha-%msg ).
+    DATA(ls_chave) = ls_linha-%msg->if_t100_message~t100key.
+    cl_abap_unit_assert=>assert_equals( act = ls_chave-msgid exp = lhc_apontamento=>gc_msgid ).
+    cl_abap_unit_assert=>assert_equals( act = ls_chave-msgno exp = iv_numero ).
+
+    " %element tem um componente por campo; o esperado tem de estar ligado.
+    ASSIGN COMPONENT iv_campo OF STRUCTURE ls_linha-%element TO FIELD-SYMBOL(<lv_flag>).
+    cl_abap_unit_assert=>assert_subrc( exp = 0 ).
+    cl_abap_unit_assert=>assert_equals( act = <lv_flag> exp = if_abap_behv=>mk-on ).
   ENDMETHOD.
 
   METHOD criar_valido_grava.
@@ -61,7 +86,8 @@ CLASS ltc_apontamento IMPLEMENTATION.
 
     criar( EXPORTING iv_data   = lv_ontem
                      iv_horas  = '8.00'
-           IMPORTING es_failed = DATA(ls_failed) ).
+           IMPORTING es_mapped = DATA(ls_mapped)
+                     es_failed = DATA(ls_failed) ).
 
     cl_abap_unit_assert=>assert_initial( act = ls_failed-apontamento ).
 
@@ -77,17 +103,25 @@ CLASS ltc_apontamento IMPLEMENTATION.
   METHOD rejeita_horas_zero.
     criar( EXPORTING iv_data   = cl_abap_context_info=>get_system_date( )
                      iv_horas  = 0
-           IMPORTING es_failed = DATA(ls_failed) ).
+           IMPORTING es_failed   = DATA(ls_failed)
+                     es_reported = DATA(ls_reported) ).
 
     cl_abap_unit_assert=>assert_not_initial( act = ls_failed-apontamento ).
+    conferir_erro( is_reported = ls_reported
+                   iv_numero   = lhc_apontamento=>gc_msg-horas_invalidas
+                   iv_campo    = `HORAS` ).
   ENDMETHOD.
 
   METHOD rejeita_horas_acima_24.
     criar( EXPORTING iv_data   = cl_abap_context_info=>get_system_date( )
                      iv_horas  = '24.50'
-           IMPORTING es_failed = DATA(ls_failed) ).
+           IMPORTING es_failed   = DATA(ls_failed)
+                     es_reported = DATA(ls_reported) ).
 
     cl_abap_unit_assert=>assert_not_initial( act = ls_failed-apontamento ).
+    conferir_erro( is_reported = ls_reported
+                   iv_numero   = lhc_apontamento=>gc_msg-horas_invalidas
+                   iv_campo    = `HORAS` ).
   ENDMETHOD.
 
   METHOD rejeita_data_futura.
@@ -96,9 +130,13 @@ CLASS ltc_apontamento IMPLEMENTATION.
 
     criar( EXPORTING iv_data   = lv_amanha
                      iv_horas  = '8.00'
-           IMPORTING es_failed = DATA(ls_failed) ).
+           IMPORTING es_failed   = DATA(ls_failed)
+                     es_reported = DATA(ls_reported) ).
 
     cl_abap_unit_assert=>assert_not_initial( act = ls_failed-apontamento ).
+    conferir_erro( is_reported = ls_reported
+                   iv_numero   = lhc_apontamento=>gc_msg-data_futura
+                   iv_campo    = `DATAAPONT` ).
   ENDMETHOD.
 
 ENDCLASS.
