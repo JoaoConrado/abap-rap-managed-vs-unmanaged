@@ -20,5 +20,11 @@ etag master LastChangedAt
   field ( readonly ) ApontId, LastChangedAt;
   field ( mandatory ) DataApont, Projeto, Horas;
 
+  // As mesmas regras que o legado checa, repetidas aqui de propósito: em
+  // save_modified não há FAILED, então o legado não pode recusar nada ali.
+  // Tudo que ele recusaria tem de ser barrado antes, nas validações.
   validation validarHoras on save { create; field Horas; }
+  validation validarData on save { create; field DataApont; }
+  validation validarProjeto on save { create; field Projeto; }
+  validation validarIdLivre on save { create; }
 }

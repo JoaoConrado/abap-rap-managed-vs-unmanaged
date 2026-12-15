@@ -1,7 +1,8 @@
 *----------------------------------------------------------------------*
 * Variante C - managed with unmanaged save sobre o MESMO legado da B.
 * Fase de interação: o framework faz CRUD e buffer sozinho (como na A).
-* O código só entra na numeração, no lock e na validação.
+* O código só entra na numeração, no lock e nas validações. As validações
+* repetem as regras do legado para que nada chegue recusável ao save.
 * Fase de save: save_modified recebe o que mudou e repassa ao legado.
 *----------------------------------------------------------------------*
 CLASS lhc_apontamento DEFINITION INHERITING FROM cl_abap_behavior_handler.
@@ -17,6 +18,15 @@ CLASS lhc_apontamento DEFINITION INHERITING FROM cl_abap_behavior_handler.
 
     METHODS validarhoras FOR VALIDATE ON SAVE
       IMPORTING keys FOR Apontamento~validarHoras.
+
+    METHODS validardata FOR VALIDATE ON SAVE
+      IMPORTING keys FOR Apontamento~validarData.
+
+    METHODS validarprojeto FOR VALIDATE ON SAVE
+      IMPORTING keys FOR Apontamento~validarProjeto.
+
+    METHODS validaridlivre FOR VALIDATE ON SAVE
+      IMPORTING keys FOR Apontamento~validarIdLivre.
 ENDCLASS.
 
 CLASS lhc_apontamento IMPLEMENTATION.
@@ -34,8 +44,9 @@ CLASS lhc_apontamento IMPLEMENTATION.
   ENDMETHOD.
 
   METHOD earlynumbering_create.
-    " O número sai do legado já na criação (early). O legado guarda o último
-    " número entregue, para não repetir enquanto nada foi gravado.
+    " O número sai do number range do legado já na criação (early). Número
+    " pedido e não gravado (create descartado, validação recusou) vira buraco
+    " na sequência; late numbering evitaria isso, ver README.
     DATA(lo_legado) = zcl_apont_legado_jlc=>get_instance( ).
 
     LOOP AT entities INTO DATA(ls_entity).
@@ -46,8 +57,19 @@ CLASS lhc_apontamento IMPLEMENTATION.
         CONTINUE.
       ENDIF.
 
-      APPEND VALUE #( %cid    = ls_entity-%cid
-                      ApontId = lo_legado->get_next_id( ) ) TO mapped-apontamento.
+      TRY.
+          APPEND VALUE #( %cid    = ls_entity-%cid
+                          ApontId = lo_legado->get_next_id( ) ) TO mapped-apontamento.
+        CATCH zcx_apont_legado_jlc INTO DATA(lx_numero).
+          " Intervalo não mantido ou esgotado: recusa só este create.
+          APPEND VALUE #( %cid        = ls_entity-%cid
+                          %fail-cause = if_abap_behv=>cause-unspecific ) TO failed-apontamento.
+          APPEND VALUE #( %cid = ls_entity-%cid
+                          %msg = new_message( id       = zif_apont_legado_jlc=>gc_msgid
+                                              number   = zif_apont_legado_jlc=>gc_msg-sem_numero
+                                              severity = if_abap_behv_message=>severity-error
+                                              v1       = lx_numero->mv_v1 ) ) TO reported-apontamento.
+      ENDTRY.
     ENDLOOP.
   ENDMETHOD.
 
@@ -69,9 +91,9 @@ CLASS lhc_apontamento IMPLEMENTATION.
           APPEND VALUE #( %tky        = ls_key-%tky
                           %fail-cause = if_abap_behv=>cause-locked ) TO failed-apontamento.
           APPEND VALUE #( %tky = ls_key-%tky
-                          %msg = new_message_with_text(
-                                   severity = if_abap_behv_message=>severity-error
-                                   text     = 'Apontamento bloqueado por outro usuário' ) ) TO reported-apontamento.
+                          %msg = new_message( id       = zif_apont_legado_jlc=>gc_msgid
+                                              number   = zif_apont_legado_jlc=>gc_msg-bloqueado
+                                              severity = if_abap_behv_message=>severity-error ) ) TO reported-apontamento.
         CATCH cx_abap_lock_failure INTO lx_falha.
           RAISE SHORTDUMP lx_falha.
       ENDTRY.
@@ -90,10 +112,64 @@ CLASS lhc_apontamento IMPLEMENTATION.
          WHERE Horas <= 0 OR Horas > 24.
       APPEND VALUE #( %tky = ls_apont-%tky ) TO failed-apontamento.
       APPEND VALUE #( %tky           = ls_apont-%tky
-                      %msg           = new_message_with_text(
-                                         severity = if_abap_behv_message=>severity-error
-                                         text     = 'Horas devem ser maiores que 0 e no máximo 24' )
+                      %msg           = new_message( id       = zif_apont_legado_jlc=>gc_msgid
+                                                    number   = zif_apont_legado_jlc=>gc_msg-horas_invalidas
+                                                    severity = if_abap_behv_message=>severity-error )
                       %element-Horas = if_abap_behv=>mk-on ) TO reported-apontamento.
+    ENDLOOP.
+  ENDMETHOD.
+
+  METHOD validardata.
+    " Só a regra do legado (data obrigatória). A data futura que a variante A
+    " recusa não é regra do legado, então não entra aqui.
+    READ ENTITIES OF zi_apont_s_jlc IN LOCAL MODE
+      ENTITY Apontamento
+        FIELDS ( DataApont ) WITH CORRESPONDING #( keys )
+      RESULT DATA(lt_apont).
+
+    LOOP AT lt_apont INTO DATA(ls_apont) WHERE DataApont IS INITIAL.
+      APPEND VALUE #( %tky = ls_apont-%tky ) TO failed-apontamento.
+      APPEND VALUE #( %tky               = ls_apont-%tky
+                      %msg               = new_message( id       = zif_apont_legado_jlc=>gc_msgid
+                                                        number   = zif_apont_legado_jlc=>gc_msg-data_vazia
+                                                        severity = if_abap_behv_message=>severity-error )
+                      %element-DataApont = if_abap_behv=>mk-on ) TO reported-apontamento.
+    ENDLOOP.
+  ENDMETHOD.
+
+  METHOD validarprojeto.
+    READ ENTITIES OF zi_apont_s_jlc IN LOCAL MODE
+      ENTITY Apontamento
+        FIELDS ( Projeto ) WITH CORRESPONDING #( keys )
+      RESULT DATA(lt_apont).
+
+    LOOP AT lt_apont INTO DATA(ls_apont) WHERE Projeto IS INITIAL.
+      APPEND VALUE #( %tky = ls_apont-%tky ) TO failed-apontamento.
+      APPEND VALUE #( %tky             = ls_apont-%tky
+                      %msg             = new_message( id       = zif_apont_legado_jlc=>gc_msgid
+                                                      number   = zif_apont_legado_jlc=>gc_msg-projeto_vazio
+                                                      severity = if_abap_behv_message=>severity-error )
+                      %element-Projeto = if_abap_behv=>mk-on ) TO reported-apontamento.
+    ENDLOOP.
+  ENDMETHOD.
+
+  METHOD validaridlivre.
+    " O legado recusa create com id que já existe no banco. Com number range
+    " isso só acontece se o intervalo começar abaixo de um id já gravado, mas
+    " a regra é do legado e precisa ser barrada aqui, não em save_modified.
+    " Nesta fase o buffer do legado está vazio, então read( ) olha o banco.
+    DATA(lo_legado) = zcl_apont_legado_jlc=>get_instance( ).
+
+    LOOP AT keys INTO DATA(ls_key).
+      IF lo_legado->read( ls_key-ApontId ) IS INITIAL.
+        CONTINUE.
+      ENDIF.
+      APPEND VALUE #( %tky = ls_key-%tky ) TO failed-apontamento.
+      APPEND VALUE #( %tky = ls_key-%tky
+                      %msg = new_message( id       = zif_apont_legado_jlc=>gc_msgid
+                                          number   = zif_apont_legado_jlc=>gc_msg-ja_existe
+                                          severity = if_abap_behv_message=>severity-error
+                                          v1       = |{ ls_key-ApontId }| ) ) TO reported-apontamento.
     ENDLOOP.
   ENDMETHOD.
 
@@ -108,6 +184,16 @@ CLASS lsc_zi_apont_s_jlc DEFINITION INHERITING FROM cl_abap_behavior_saver.
   PROTECTED SECTION.
     METHODS save_modified    REDEFINITION.
     METHODS cleanup_finalize REDEFINITION.
+
+  PRIVATE SECTION.
+    "! Recusa do legado em save_modified: não deveria acontecer, porque as
+    "! validações on save já barraram tudo que ele recusa. Se acontecer, é
+    "! defeito (regra nova no legado sem validação no BO, registro mexido por
+    "! fora). Não há FAILED nesta fase e REPORTED sozinho deixaria o commit
+    "! seguir sem gravar; o dump derruba a LUW e nada é comitado pela metade.
+    METHODS recusa_inesperada
+      IMPORTING iv_id        TYPE zif_apont_legado_jlc=>ty_id
+                it_mensagens TYPE zif_apont_legado_jlc=>tt_mensagens.
 ENDCLASS.
 
 CLASS lsc_zi_apont_s_jlc IMPLEMENTATION.
@@ -126,12 +212,7 @@ CLASS lsc_zi_apont_s_jlc IMPLEMENTATION.
                                           " etag que o managed já devolveu ao consumidor
                                           last_changed_at = ls_criar-LastChangedAt )
         IMPORTING et_mensagens = DATA(lt_msg) ).
-      IF lt_msg IS NOT INITIAL.
-        APPEND VALUE #( ApontId = ls_criar-ApontId
-                        %msg    = new_message_with_text(
-                                    severity = if_abap_behv_message=>severity-error
-                                    text     = lt_msg[ 1 ]-texto ) ) TO reported-apontamento.
-      ENDIF.
+      recusa_inesperada( iv_id = ls_criar-ApontId it_mensagens = lt_msg ).
     ENDLOOP.
 
     LOOP AT update-apontamento INTO DATA(ls_alterar).
@@ -148,32 +229,39 @@ CLASS lsc_zi_apont_s_jlc IMPLEMENTATION.
                                           descricao  = xsdbool( ls_alterar-%control-Descricao = if_abap_behv=>mk-on )
                                           horas      = xsdbool( ls_alterar-%control-Horas     = if_abap_behv=>mk-on ) )
         IMPORTING et_mensagens = lt_msg ).
-      IF lt_msg IS NOT INITIAL.
-        APPEND VALUE #( ApontId = ls_alterar-ApontId
-                        %msg    = new_message_with_text(
-                                    severity = if_abap_behv_message=>severity-error
-                                    text     = lt_msg[ 1 ]-texto ) ) TO reported-apontamento.
-      ENDIF.
+      recusa_inesperada( iv_id = ls_alterar-ApontId it_mensagens = lt_msg ).
     ENDLOOP.
 
     LOOP AT delete-apontamento INTO DATA(ls_eliminar).
       lo_legado->delete( EXPORTING iv_id        = ls_eliminar-ApontId
                          IMPORTING et_mensagens = lt_msg ).
-      IF lt_msg IS NOT INITIAL.
-        APPEND VALUE #( ApontId = ls_eliminar-ApontId
-                        %msg    = new_message_with_text(
-                                    severity = if_abap_behv_message=>severity-error
-                                    text     = lt_msg[ 1 ]-texto ) ) TO reported-apontamento.
-      ENDIF.
+      recusa_inesperada( iv_id = ls_eliminar-ApontId it_mensagens = lt_msg ).
     ENDLOOP.
 
     " Grava o buffer do legado. Sem COMMIT WORK: o RAP comita depois.
-    lo_legado->save( ).
+    " Linha que sumiu do banco por fora também é defeito nesta fase.
+    TRY.
+        lo_legado->save( ).
+      CATCH zcx_apont_legado_jlc INTO DATA(lx_erro).
+        RAISE SHORTDUMP lx_erro.
+    ENDTRY.
+  ENDMETHOD.
+
+  METHOD recusa_inesperada.
+    IF it_mensagens IS INITIAL.
+      RETURN.
+    ENDIF.
+    RAISE SHORTDUMP NEW zcx_apont_legado_jlc( textid = zcx_apont_legado_jlc=>recusado_no_save
+                                              iv_v1  = |{ iv_id }| ).
   ENDMETHOD.
 
   METHOD cleanup_finalize.
-    " Falha antes do save: descarta números reservados e buffer do legado.
-    zcl_apont_legado_jlc=>get_instance( )->initialize( ).
+    " Chamado quando a fase de finalize (validações, determinações) recusa o
+    " save. A transação RAP continua viva e o consumidor pode corrigir e
+    " salvar de novo, então nada do que o RAP considera vivo pode sumir.
+    " Desfaz-se só o que o finalize alterou, e aqui ele não alterou nada fora
+    " do buffer do framework: o buffer do legado só é preenchido dentro de
+    " save_modified, e o número do number range não volta (vira buraco).
   ENDMETHOD.
 
 ENDCLASS.
