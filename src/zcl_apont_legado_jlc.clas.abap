@@ -17,6 +17,12 @@ CLASS zcl_apont_legado_jlc DEFINITION
     CLASS-METHODS set_instance
       IMPORTING io_instance TYPE REF TO zif_apont_legado_jlc.
 
+    "! Ponto de injeção da fonte de números. Sem injeção (ou passando
+    "! referência vazia) vale o number range ZAPLEG_JLC. Os testes usam para
+    "! ter números previsíveis sem depender do intervalo do sistema.
+    CLASS-METHODS set_numerador
+      IMPORTING io_numerador TYPE REF TO zif_apont_numerador_jlc.
+
   PRIVATE SECTION.
     CONSTANTS:
       BEGIN OF gc_operacao,
@@ -34,10 +40,10 @@ CLASS zcl_apont_legado_jlc DEFINITION
     " Chave única por id: uma linha por apontamento, com a operação pendente.
     TYPES tt_buffer TYPE SORTED TABLE OF ty_buffer WITH UNIQUE KEY apont_id.
 
-    CLASS-DATA go_instance TYPE REF TO zif_apont_legado_jlc.
+    CLASS-DATA go_instance  TYPE REF TO zif_apont_legado_jlc.
+    CLASS-DATA go_numerador TYPE REF TO zif_apont_numerador_jlc.
 
-    DATA mt_buffer    TYPE tt_buffer.
-    DATA mv_ultimo_id TYPE zif_apont_legado_jlc=>ty_id.
+    DATA mt_buffer TYPE tt_buffer.
 
     METHODS validar
       IMPORTING is_dados            TYPE zif_apont_legado_jlc=>ty_dados
@@ -51,7 +57,8 @@ CLASS zcl_apont_legado_jlc DEFINITION
       RETURNING VALUE(rv_ts) TYPE abp_lastchange_tstmpl.
 
     METHODS erro
-      IMPORTING iv_texto            TYPE string
+      IMPORTING iv_numero           TYPE symsgno
+                iv_v1               TYPE symsgv OPTIONAL
       RETURNING VALUE(rt_mensagens) TYPE zif_apont_legado_jlc=>tt_mensagens.
 ENDCLASS.
 
@@ -70,30 +77,18 @@ CLASS zcl_apont_legado_jlc IMPLEMENTATION.
     go_instance = io_instance.
   ENDMETHOD.
 
+  METHOD set_numerador.
+    go_numerador = io_numerador.
+  ENDMETHOD.
+
   METHOD zif_apont_legado_jlc~get_next_id.
-    SELECT FROM ztapleg_jlc
-      FIELDS MAX( apont_id )
-      INTO @DATA(lv_max_banco).
-
-    rv_id = lv_max_banco.
-
-    " Buffer ordenado por id: a última linha é a maior.
-    DATA(lv_linhas) = lines( mt_buffer ).
-    IF lv_linhas > 0.
-      DATA(lv_max_buffer) = mt_buffer[ lv_linhas ]-apont_id.
-      IF lv_max_buffer > rv_id.
-        rv_id = lv_max_buffer.
-      ENDIF.
+    " O antigo MAX + 1 colidia entre sessões: duas sessões liam o mesmo MAX
+    " antes de qualquer uma gravar. O number range reserva o número de forma
+    " atômica no servidor, então cada sessão recebe um número diferente.
+    IF go_numerador IS NOT BOUND.
+      go_numerador = NEW lcl_numerador_nr( ).
     ENDIF.
-
-    " Números já entregues e ainda não gravados (ex.: early numbering da
-    " variante C, que pede o número antes de o registro entrar no buffer).
-    IF mv_ultimo_id > rv_id.
-      rv_id = mv_ultimo_id.
-    ENDIF.
-
-    rv_id = rv_id + 1.
-    mv_ultimo_id = rv_id.
+    rv_id = go_numerador->proximo( ).
   ENDMETHOD.
 
   METHOD zif_apont_legado_jlc~create.
@@ -107,10 +102,22 @@ CLASS zcl_apont_legado_jlc IMPLEMENTATION.
     DATA(ls_buffer) = CORRESPONDING ty_buffer( is_dados ).
 
     IF ls_buffer-apont_id IS INITIAL.
-      ls_buffer-apont_id = zif_apont_legado_jlc~get_next_id( ).
-    ELSEIF line_exists( mt_buffer[ apont_id = ls_buffer-apont_id ] )
+      TRY.
+          ls_buffer-apont_id = zif_apont_legado_jlc~get_next_id( ).
+        CATCH zcx_apont_legado_jlc INTO DATA(lx_numero).
+          " Mantém o contrato de BAPI: problema vira mensagem, não exceção.
+          et_mensagens = erro( iv_numero = zif_apont_legado_jlc=>gc_msg-sem_numero
+                               iv_v1     = lx_numero->mv_v1 ).
+          RETURN.
+      ENDTRY.
+    ENDIF.
+
+    " Confere também o número recém-gerado: se o intervalo do number range
+    " começar abaixo de um id já gravado, o INSERT do save daria chave duplicada.
+    IF line_exists( mt_buffer[ apont_id = ls_buffer-apont_id ] )
         OR ler_banco( ls_buffer-apont_id ) IS NOT INITIAL.
-      et_mensagens = erro( |Apontamento { ls_buffer-apont_id } já existe| ).
+      et_mensagens = erro( iv_numero = zif_apont_legado_jlc=>gc_msg-ja_existe
+                           iv_v1     = |{ ls_buffer-apont_id }| ).
       RETURN.
     ENDIF.
 
@@ -130,7 +137,8 @@ CLASS zcl_apont_legado_jlc IMPLEMENTATION.
 
     DATA(ls_atual) = zif_apont_legado_jlc~read( is_dados-apont_id ).
     IF ls_atual IS INITIAL.
-      et_mensagens = erro( |Apontamento { is_dados-apont_id } não existe| ).
+      et_mensagens = erro( iv_numero = zif_apont_legado_jlc=>gc_msg-nao_existe
+                           iv_v1     = |{ is_dados-apont_id }| ).
       RETURN.
     ENDIF.
 
@@ -185,14 +193,16 @@ CLASS zcl_apont_legado_jlc IMPLEMENTATION.
           ls_buffer-operacao = gc_operacao-eliminar.
           MODIFY TABLE mt_buffer FROM ls_buffer.
         WHEN OTHERS.
-          et_mensagens = erro( |Apontamento { iv_id } já foi eliminado| ).
+          et_mensagens = erro( iv_numero = zif_apont_legado_jlc=>gc_msg-ja_eliminado
+                               iv_v1     = |{ iv_id }| ).
       ENDCASE.
       RETURN.
     ENDIF.
 
     DATA(ls_banco) = ler_banco( iv_id ).
     IF ls_banco IS INITIAL.
-      et_mensagens = erro( |Apontamento { iv_id } não existe| ).
+      et_mensagens = erro( iv_numero = zif_apont_legado_jlc=>gc_msg-nao_existe
+                           iv_v1     = |{ iv_id }| ).
       RETURN.
     ENDIF.
 
@@ -239,32 +249,44 @@ CLASS zcl_apont_legado_jlc IMPLEMENTATION.
     IF lt_criar IS NOT INITIAL.
       INSERT ztapleg_jlc FROM TABLE @lt_criar.
     ENDIF.
+    " UPDATE/DELETE FROM TABLE não reclamam de linha inexistente: só deixam
+    " sy-dbcnt menor. Se alguém apagou o registro por fora entre a leitura e o
+    " save, a alteração sumiria calada. Conferir a contagem e avisar; o
+    " buffer fica intacto para o chamador decidir (no RAP, dump e rollback).
     IF lt_alterar IS NOT INITIAL.
       UPDATE ztapleg_jlc FROM TABLE @lt_alterar.
+      IF sy-dbcnt <> lines( lt_alterar ).
+        RAISE EXCEPTION NEW zcx_apont_legado_jlc(
+          textid = zcx_apont_legado_jlc=>gravacao_sem_efeito
+          iv_v1  = |{ lines( lt_alterar ) - sy-dbcnt } de { lines( lt_alterar ) }| ).
+      ENDIF.
     ENDIF.
     IF lt_eliminar IS NOT INITIAL.
       DELETE ztapleg_jlc FROM TABLE @lt_eliminar.
+      IF sy-dbcnt <> lines( lt_eliminar ).
+        RAISE EXCEPTION NEW zcx_apont_legado_jlc(
+          textid = zcx_apont_legado_jlc=>gravacao_sem_efeito
+          iv_v1  = |{ lines( lt_eliminar ) - sy-dbcnt } de { lines( lt_eliminar ) }| ).
+      ENDIF.
     ENDIF.
 
     CLEAR mt_buffer.
   ENDMETHOD.
 
   METHOD zif_apont_legado_jlc~initialize.
-    CLEAR: mt_buffer, mv_ultimo_id.
+    " Com number range não há mais número reservado em memória: só o buffer.
+    CLEAR mt_buffer.
   ENDMETHOD.
 
   METHOD validar.
     IF is_dados-data_apont IS INITIAL.
-      APPEND VALUE #( tipo  = zif_apont_legado_jlc=>gc_tipo_erro
-                      texto = `Informe a data do apontamento` ) TO rt_mensagens.
+      APPEND LINES OF erro( zif_apont_legado_jlc=>gc_msg-data_vazia ) TO rt_mensagens.
     ENDIF.
     IF is_dados-projeto IS INITIAL.
-      APPEND VALUE #( tipo  = zif_apont_legado_jlc=>gc_tipo_erro
-                      texto = `Informe o projeto` ) TO rt_mensagens.
+      APPEND LINES OF erro( zif_apont_legado_jlc=>gc_msg-projeto_vazio ) TO rt_mensagens.
     ENDIF.
     IF is_dados-horas <= 0 OR is_dados-horas > 24.
-      APPEND VALUE #( tipo  = zif_apont_legado_jlc=>gc_tipo_erro
-                      texto = `Horas devem ser maiores que 0 e no máximo 24` ) TO rt_mensagens.
+      APPEND LINES OF erro( zif_apont_legado_jlc=>gc_msg-horas_invalidas ) TO rt_mensagens.
     ENDIF.
   ENDMETHOD.
 
@@ -280,8 +302,10 @@ CLASS zcl_apont_legado_jlc IMPLEMENTATION.
   ENDMETHOD.
 
   METHOD erro.
-    rt_mensagens = VALUE #( ( tipo  = zif_apont_legado_jlc=>gc_tipo_erro
-                              texto = iv_texto ) ).
+    rt_mensagens = VALUE #( ( tipo   = zif_apont_legado_jlc=>gc_tipo_erro
+                              id     = zif_apont_legado_jlc=>gc_msgid
+                              numero = iv_numero
+                              v1     = iv_v1 ) ).
   ENDMETHOD.
 
 ENDCLASS.

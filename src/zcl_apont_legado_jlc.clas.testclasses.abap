@@ -1,7 +1,23 @@
 *----------------------------------------------------------------------*
 * Testes da classe legado com a tabela ZTAPLEG_JLC dublada
 * (cl_osql_test_environment). SELECT e DML vão para o dublê.
+* O number range não é dublado pelo ambiente SQL: a fonte de números é
+* trocada por uma sequência fixa (set_numerador).
 *----------------------------------------------------------------------*
+CLASS ltd_numerador DEFINITION FINAL FOR TESTING.
+  PUBLIC SECTION.
+    INTERFACES zif_apont_numerador_jlc.
+    "! Próximo número que o dublê vai entregar.
+    DATA mv_proximo TYPE zif_apont_legado_jlc=>ty_id.
+ENDCLASS.
+
+CLASS ltd_numerador IMPLEMENTATION.
+  METHOD zif_apont_numerador_jlc~proximo.
+    rv_id = mv_proximo.
+    mv_proximo = mv_proximo + 1.
+  ENDMETHOD.
+ENDCLASS.
+
 CLASS ltc_legado DEFINITION FINAL FOR TESTING
   DURATION SHORT
   RISK LEVEL HARMLESS.
@@ -9,21 +25,24 @@ CLASS ltc_legado DEFINITION FINAL FOR TESTING
   PRIVATE SECTION.
     CLASS-DATA go_sql_env TYPE REF TO if_osql_test_environment.
 
-    DATA mo_cut TYPE REF TO zif_apont_legado_jlc.
+    DATA mo_cut       TYPE REF TO zif_apont_legado_jlc.
+    DATA mo_numerador TYPE REF TO ltd_numerador.
 
     CLASS-METHODS class_setup.
     CLASS-METHODS class_teardown.
     METHODS setup.
     METHODS teardown.
 
-    METHODS next_id_considera_banco     FOR TESTING.
-    METHODS next_id_considera_buffer    FOR TESTING.
-    METHODS create_e_save_grava         FOR TESTING.
+    METHODS next_id_usa_numerador       FOR TESTING RAISING cx_static_check.
+    METHODS create_usa_numero_gerado    FOR TESTING.
+    METHODS create_rejeita_numero_usado FOR TESTING.
+    METHODS create_e_save_grava         FOR TESTING RAISING cx_static_check.
     METHODS create_rejeita_horas        FOR TESTING.
     METHODS update_respeita_controle    FOR TESTING.
     METHODS update_id_inexistente       FOR TESTING.
-    METHODS delete_de_criado_nao_grava  FOR TESTING.
+    METHODS delete_de_criado_nao_grava  FOR TESTING RAISING cx_static_check.
     METHODS read_ve_buffer_antes_banco  FOR TESTING.
+    METHODS save_sem_linha_sinaliza     FOR TESTING.
 
     METHODS dados_validos
       RETURNING VALUE(rs_dados) TYPE zif_apont_legado_jlc=>ty_dados.
@@ -38,6 +57,8 @@ CLASS ltc_legado IMPLEMENTATION.
 
   METHOD class_teardown.
     go_sql_env->destroy( ).
+    " Volta ao number range para não vazar o dublê para outra classe de teste.
+    zcl_apont_legado_jlc=>set_numerador( VALUE #( ) ).
   ENDMETHOD.
 
   METHOD setup.
@@ -49,6 +70,11 @@ CLASS ltc_legado IMPLEMENTATION.
                           descricao  = 'Registro pré-existente'
                           horas      = '4.00' ) ).
     go_sql_env->insert_test_data( lt_banco ).
+
+    " Números previsíveis a partir de 6.
+    mo_numerador = NEW #( ).
+    mo_numerador->mv_proximo = '0000000006'.
+    zcl_apont_legado_jlc=>set_numerador( mo_numerador ).
 
     " Singleton: zera o buffer para cada teste partir do mesmo estado.
     mo_cut = zcl_apont_legado_jlc=>get_instance( ).
@@ -67,16 +93,30 @@ CLASS ltc_legado IMPLEMENTATION.
                         horas      = '8.00' ).
   ENDMETHOD.
 
-  METHOD next_id_considera_banco.
+  METHOD next_id_usa_numerador.
     cl_abap_unit_assert=>assert_equals( act = mo_cut->get_next_id( )
+                                        exp = '0000000006' ).
+    cl_abap_unit_assert=>assert_equals( act = mo_cut->get_next_id( )
+                                        exp = '0000000007' ).
+  ENDMETHOD.
+
+  METHOD create_usa_numero_gerado.
+    cl_abap_unit_assert=>assert_equals( act = mo_cut->create( dados_validos( ) )
                                         exp = '0000000006' ).
   ENDMETHOD.
 
-  METHOD next_id_considera_buffer.
-    " O create pega o 6 e o deixa no buffer; o próximo tem de ser 7.
-    mo_cut->create( dados_validos( ) ).
-    cl_abap_unit_assert=>assert_equals( act = mo_cut->get_next_id( )
-                                        exp = '0000000007' ).
+  METHOD create_rejeita_numero_usado.
+    " Intervalo do number range abaixo de um id já gravado: o create recusa
+    " em vez de deixar o INSERT do save estourar por chave duplicada.
+    mo_numerador->mv_proximo = '0000000005'.
+
+    mo_cut->create( EXPORTING is_dados     = dados_validos( )
+                    IMPORTING et_mensagens = DATA(lt_msg)
+                    RECEIVING rv_id        = DATA(lv_id) ).
+
+    cl_abap_unit_assert=>assert_initial( act = lv_id ).
+    cl_abap_unit_assert=>assert_equals( act = lt_msg[ 1 ]-numero
+                                        exp = zif_apont_legado_jlc=>gc_msg-ja_existe ).
   ENDMETHOD.
 
   METHOD create_e_save_grava.
@@ -106,8 +146,11 @@ CLASS ltc_legado IMPLEMENTATION.
                     IMPORTING et_mensagens = DATA(lt_msg)
                     RECEIVING rv_id        = DATA(lv_id) ).
 
-    cl_abap_unit_assert=>assert_not_initial( act = lt_msg ).
     cl_abap_unit_assert=>assert_initial( act = lv_id ).
+    cl_abap_unit_assert=>assert_equals( act = lt_msg[ 1 ]-id
+                                        exp = zif_apont_legado_jlc=>gc_msgid ).
+    cl_abap_unit_assert=>assert_equals( act = lt_msg[ 1 ]-numero
+                                        exp = zif_apont_legado_jlc=>gc_msg-horas_invalidas ).
   ENDMETHOD.
 
   METHOD update_respeita_controle.
@@ -129,7 +172,8 @@ CLASS ltc_legado IMPLEMENTATION.
     mo_cut->update( EXPORTING is_dados     = VALUE #( apont_id = '0000000999' horas = '1.00' )
                               is_controle  = VALUE #( horas = abap_true )
                     IMPORTING et_mensagens = DATA(lt_msg) ).
-    cl_abap_unit_assert=>assert_not_initial( act = lt_msg ).
+    cl_abap_unit_assert=>assert_equals( act = lt_msg[ 1 ]-numero
+                                        exp = zif_apont_legado_jlc=>gc_msg-nao_existe ).
   ENDMETHOD.
 
   METHOD delete_de_criado_nao_grava.
@@ -146,6 +190,23 @@ CLASS ltc_legado IMPLEMENTATION.
     " Eliminado no buffer, mas ainda no banco: read tem de dizer "não existe".
     mo_cut->delete( '0000000005' ).
     cl_abap_unit_assert=>assert_initial( act = mo_cut->read( '0000000005' ) ).
+  ENDMETHOD.
+
+  METHOD save_sem_linha_sinaliza.
+    " Alteração no buffer, mas o registro some do banco antes do save
+    " (alguém apagou por fora). O UPDATE não acha a linha: tem de avisar.
+    mo_cut->update( is_dados    = VALUE #( apont_id = '0000000005' horas = '2.00' )
+                    is_controle = VALUE #( horas = abap_true ) ).
+    DELETE FROM ztapleg_jlc WHERE apont_id = '0000000005'.
+
+    TRY.
+        mo_cut->save( ).
+        cl_abap_unit_assert=>fail( msg = 'save deveria sinalizar a linha que não existe mais' ).
+      CATCH zcx_apont_legado_jlc INTO DATA(lx_erro).
+        cl_abap_unit_assert=>assert_equals(
+          act = lx_erro->if_t100_message~t100key-msgno
+          exp = zcx_apont_legado_jlc=>gravacao_sem_efeito-msgno ).
+    ENDTRY.
   ENDMETHOD.
 
 ENDCLASS.
