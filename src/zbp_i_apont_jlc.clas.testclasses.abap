@@ -61,8 +61,7 @@ CLASS ltc_apontamento IMPLEMENTATION.
 
     criar( EXPORTING iv_data   = lv_ontem
                      iv_horas  = '8.00'
-           IMPORTING es_mapped = DATA(ls_mapped)
-                     es_failed = DATA(ls_failed) ).
+           IMPORTING es_failed = DATA(ls_failed) ).
 
     cl_abap_unit_assert=>assert_initial( act = ls_failed-apontamento ).
 

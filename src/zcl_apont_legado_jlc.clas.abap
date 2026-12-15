@@ -218,17 +218,33 @@ CLASS zcl_apont_legado_jlc IMPLEMENTATION.
   METHOD zif_apont_legado_jlc~save.
     " Escrita direta na tabela: permitido aqui porque esta classe só é chamada
     " na fase de save do RAP (lsc_) ou fora do RAP. Sem COMMIT WORK.
+    " Separa o buffer por operação e grava cada grupo de uma vez.
+    TYPES tt_linha TYPE STANDARD TABLE OF ztapleg_jlc WITH NON-UNIQUE DEFAULT KEY.
+    DATA lt_criar    TYPE tt_linha.
+    DATA lt_alterar  TYPE tt_linha.
+    DATA lt_eliminar TYPE tt_linha.
+
     LOOP AT mt_buffer INTO DATA(ls_buffer).
       DATA(ls_linha) = CORRESPONDING ztapleg_jlc( ls_buffer ).
       CASE ls_buffer-operacao.
         WHEN gc_operacao-criar.
-          INSERT ztapleg_jlc FROM @ls_linha.
+          APPEND ls_linha TO lt_criar.
         WHEN gc_operacao-alterar.
-          UPDATE ztapleg_jlc FROM @ls_linha.
+          APPEND ls_linha TO lt_alterar.
         WHEN gc_operacao-eliminar.
-          DELETE ztapleg_jlc FROM @ls_linha.
+          APPEND ls_linha TO lt_eliminar.
       ENDCASE.
     ENDLOOP.
+
+    IF lt_criar IS NOT INITIAL.
+      INSERT ztapleg_jlc FROM TABLE @lt_criar.
+    ENDIF.
+    IF lt_alterar IS NOT INITIAL.
+      UPDATE ztapleg_jlc FROM TABLE @lt_alterar.
+    ENDIF.
+    IF lt_eliminar IS NOT INITIAL.
+      DELETE ztapleg_jlc FROM TABLE @lt_eliminar.
+    ENDIF.
 
     CLEAR mt_buffer.
   ENDMETHOD.
