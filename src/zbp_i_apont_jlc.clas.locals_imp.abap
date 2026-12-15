@@ -3,6 +3,18 @@
 * em ZTAPONT_JLC. Aqui só existe regra de negócio: autorização e validações.
 *----------------------------------------------------------------------*
 CLASS lhc_apontamento DEFINITION INHERITING FROM cl_abap_behavior_handler.
+  PUBLIC SECTION.
+    " Classe de mensagem compartilhada com as variantes B e C. A variante A
+    " não depende do legado, por isso os números ficam aqui e não na
+    " ZIF_APONT_LEGADO_JLC. Públicos para o teste conferir a mensagem.
+    CONSTANTS gc_msgid TYPE symsgid VALUE 'ZAPONT_JLC'.
+    CONSTANTS:
+      BEGIN OF gc_msg,
+        data_vazia      TYPE symsgno VALUE '001',
+        horas_invalidas TYPE symsgno VALUE '003',
+        data_futura     TYPE symsgno VALUE '007',
+      END OF gc_msg.
+
   PRIVATE SECTION.
     METHODS get_global_authorizations FOR GLOBAL AUTHORIZATION
       IMPORTING REQUEST requested_authorizations FOR Apontamento RESULT result.
@@ -39,9 +51,9 @@ CLASS lhc_apontamento IMPLEMENTATION.
          WHERE Horas <= 0 OR Horas > 24.
       APPEND VALUE #( %tky = ls_apont-%tky ) TO failed-apontamento.
       APPEND VALUE #( %tky           = ls_apont-%tky
-                      %msg           = new_message_with_text(
-                                         severity = if_abap_behv_message=>severity-error
-                                         text     = 'Horas devem ser maiores que 0 e no máximo 24' )
+                      %msg           = new_message( id       = gc_msgid
+                                                    number   = gc_msg-horas_invalidas
+                                                    severity = if_abap_behv_message=>severity-error )
                       %element-Horas = if_abap_behv=>mk-on ) TO reported-apontamento.
     ENDLOOP.
   ENDMETHOD.
@@ -59,9 +71,11 @@ CLASS lhc_apontamento IMPLEMENTATION.
          WHERE DataApont IS INITIAL OR DataApont > lv_hoje.
       APPEND VALUE #( %tky = ls_apont-%tky ) TO failed-apontamento.
       APPEND VALUE #( %tky               = ls_apont-%tky
-                      %msg               = new_message_with_text(
-                                             severity = if_abap_behv_message=>severity-error
-                                             text     = 'Data do apontamento não pode ser futura' )
+                      %msg               = new_message( id       = gc_msgid
+                                                        number   = COND #( WHEN ls_apont-DataApont IS INITIAL
+                                                                           THEN gc_msg-data_vazia
+                                                                           ELSE gc_msg-data_futura )
+                                                        severity = if_abap_behv_message=>severity-error )
                       %element-DataApont = if_abap_behv=>mk-on ) TO reported-apontamento.
     ENDLOOP.
   ENDMETHOD.
